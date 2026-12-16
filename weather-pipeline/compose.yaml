@@ -1,0 +1,47 @@
+name: weather-pipeline
+
+services:
+  gcs:
+    image: fsouza/fake-gcs-server:latest
+    ports:
+      - "127.0.0.1:4443:4443"
+    command:
+      - "-scheme"
+      - "http"
+      - "-port"
+      - "4443"
+      - "-backend"
+      - "filesystem"
+      - "-filesystem-root"
+      - "/storage"
+    volumes:
+      - gcs-data:/storage
+
+  init-lake:
+    image: python:3.13-slim
+    user: "65534:65534"
+    volumes:
+      - ./local/init_lake.py:/app/init_lake.py:ro
+    command: ["python", "/app/init_lake.py"]
+    depends_on:
+      - gcs
+
+  bigquery:
+    image: ghcr.io/goccy/bigquery-emulator:latest
+    ports:
+      - "127.0.0.1:9050:9050"
+      - "127.0.0.1:9060:9060"
+    command:
+      - "--project=weather-local"
+      - "--dataset=weather_gold"
+      - "--database=/data/bigquery.db"
+    environment:
+      STORAGE_EMULATOR_HOST: http://gcs:4443
+    volumes:
+      - bigquery-data:/data
+    depends_on:
+      - gcs
+
+volumes:
+  gcs-data:
+  bigquery-data:

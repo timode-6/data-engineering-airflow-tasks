@@ -1,0 +1,24 @@
+# Terraform: providers, state and your variables. The lock file is committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+*.auto.tfvars
+crash.log
+crash.*.log
+
+# Secrets and credentials
+.env
+*.pem
+*-key.json
+credentials*.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Build output (the zipped function source)
+build/

@@ -1,0 +1,15 @@
+FROM python:3.13-slim
+
+WORKDIR /app
+
+COPY functions/weather_ingest/requirements.txt .
+
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY functions/weather_ingest/main.py functions/weather_ingest/ingest.py ./
+
+RUN mkdir -p /home/ingest && chown 65534:65534 /home/ingest
+
+ENV HOME=/home/ingest
+
+USER 65534:65534
