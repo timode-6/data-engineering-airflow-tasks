@@ -1,0 +1,6 @@
+**
+!functions/
+!functions/weather_ingest/
+!functions/weather_ingest/main.py
+!functions/weather_ingest/ingest.py
+!functions/weather_ingest/requirements.txt

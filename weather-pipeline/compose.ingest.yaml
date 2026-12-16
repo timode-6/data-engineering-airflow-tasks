@@ -1,0 +1,39 @@
+services:
+  ingest:
+    build:
+      context: .
+      dockerfile: local/Dockerfile.ingest
+    environment:
+      STORAGE_EMULATOR_HOST: http://gcs:4443
+      GOOGLE_CLOUD_PROJECT: weather-local
+      BUCKET: weather-local-lake
+      LOCATIONS: minsk
+      TOMORROW_API_KEY: ${TOMORROW_API_KEY:-}
+    ports:
+      - "127.0.0.1:8082:8080"
+    depends_on:
+      init-lake:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    init: true
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        test -n "$$TOMORROW_API_KEY" || { echo "Missing TOMORROW_API_KEY"; exit 1; }
+        exec functions-framework --target ingest_weather --host 0.0.0.0 --port 8080
+
+  weather-scheduler:
+    image: python:3.13-slim
+    user: "65534:65534"
+    init: true
+    depends_on:
+      ingest:
+        condition: service_healthy
+    volumes:
+      - ./local/weather_scheduler.py:/app/weather_scheduler.py:ro
+    command: ["python", "-u", "/app/weather_scheduler.py"]

@@ -1,0 +1,65 @@
+[
+  {
+    "name": "source_object",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Source path of the file the row came from"
+  },
+  {
+    "name": "event_time",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "Value of the time field"
+  },
+  {
+    "name": "location_name",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "location_lat",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "location_lon",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "location_type",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "ingested_at_utc",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "When the rows were processed"
+  },
+  {
+    "name": "weather_temperature",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "weather_humidity",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "weather_windSpeed",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "weather_cloudCover",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "weather_precipitationProbability",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  }
+]

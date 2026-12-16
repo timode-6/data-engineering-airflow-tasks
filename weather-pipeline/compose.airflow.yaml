@@ -1,0 +1,32 @@
+services:
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    command: standalone
+    init: true
+    ports:
+      - "127.0.0.1:8081:8080"
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/weather-passwords.json
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+      PYTHONPATH: /opt/weather
+      STORAGE_EMULATOR_HOST: http://gcs:4443
+      GOOGLE_CLOUD_PROJECT: weather-local
+    volumes:
+      - weather-airflow-home:/opt/airflow
+      - ./dags:/opt/airflow/dags:ro
+      - ./weather_processing:/opt/weather/weather_processing:ro
+      - ./schemas:/opt/weather/schemas:ro
+    depends_on:
+      init-lake:
+        condition: service_completed_successfully
+      bigquery:
+        condition: service_started
+
+volumes:
+  weather-airflow-home:

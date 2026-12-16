@@ -1,0 +1,38 @@
+name: weather-gcp
+services:
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    user: "${WEATHER_UID:?Set WEATHER_UID}:0"
+    command: standalone
+    init: true
+    ports:
+      - "127.0.0.1:8083:8080"
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/weather-passwords.json
+      AIRFLOW_CONN_GOOGLE_CLOUD_DEFAULT: "google-cloud-platform://"
+      PYTHONPATH: /opt/weather
+      GOOGLE_APPLICATION_CREDENTIALS: /opt/adc.json
+      WEATHER_BACKEND: gcp
+      WEATHER_BUCKET: ${WEATHER_BUCKET:?Set WEATHER_BUCKET}
+      WEATHER_TABLE: ${WEATHER_TABLE:?Set WEATHER_TABLE}
+      WEATHER_REGION: ${WEATHER_REGION:?Set WEATHER_REGION}
+      WEATHER_ACCOUNT: ${WEATHER_ACCOUNT:?Set WEATHER_ACCOUNT}
+      WEATHER_LOCATION: ${WEATHER_LOCATION:-minsk}
+    volumes:
+      - cloud-airflow:/opt/airflow
+      - ./dags:/opt/airflow/dags:ro
+      - ./weather_processing:/opt/weather/weather_processing:ro
+      - ./schemas:/opt/weather/schemas:ro
+      - type: bind
+        source: ${WEATHER_ADC:?Set WEATHER_ADC}
+        target: /opt/adc.json
+        read_only: true
+        bind:
+          create_host_path: false
+volumes:
+  cloud-airflow:

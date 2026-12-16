@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+project_id = "your-project-id"
+owner      = "timofei"
+
+# Your Google account, so local Airflow can act as its service account.
+airflow_impersonators = ["user:you@example.com"]
+
+# Optional, with their defaults:
+# region      = "europe-west1"
+# env         = "dev"
+# name_prefix = "weather"
+# locations   = ["minsk"]        # up to 3 city names
+# schedule    = "*/10 * * * *"
+
+# The API key never goes in this file: set TF_VAR_tomorrow_api_key instead.
+# Raise this to send a new key:
+# api_key_version = 1
+
+# false only right before `terraform destroy`.
+# protect_data = true
