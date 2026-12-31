@@ -1,47 +1,13 @@
--- The 20 separate CALL test_2(...) statements as one loop in a
--- Snowflake Scripting procedure. Run it with a warehouse and a database
--- selected (or USE WAREHOUSE / USE DATABASE above this line).
-
--- 1. Only for trying it out
-CREATE SCHEMA IF NOT EXISTS test_2_demo;
-USE SCHEMA test_2_demo;
-
-CREATE OR REPLACE TABLE test_2_calls (
-    call_no       INTEGER AUTOINCREMENT START 1 INCREMENT 1 ORDER,
-    run_date      DATE,
-    loaded_at     TIMESTAMP_NTZ,
-    previous_date DATE
-);
-
-CREATE OR REPLACE PROCEDURE test_2(run_date DATE, loaded_at TIMESTAMP_NTZ, previous_date DATE)
-RETURNS VARCHAR
-LANGUAGE SQL
-AS
-$$
-BEGIN
-    INSERT INTO test_2_calls (run_date, loaded_at, previous_date)
-    VALUES (:run_date, :loaded_at, :previous_date);
-    RETURN 'ok';
-END;
-$$;
-
-
--- 2. The loop
-CREATE OR REPLACE PROCEDURE run_test_2()
+-- Snowflake Scripting. Select the database and schema containing your real test_2.
+-- Definitions only. Use a warehouse and AUTOCOMMIT = TRUE for the demo.
+CREATE OR REPLACE PROCEDURE run_test_2(p_start_date DATE)
 RETURNS VARCHAR
 LANGUAGE SQL
 AS
 $$
 DECLARE
-    -- Each call's last argument is the run date of the call before it, so the
-    -- list only holds run dates and load timestamps, and LAG supplies the
-    -- previous date (2025-01-28 before the first run)
-    runs CURSOR FOR
-        SELECT
-            run_date,
-            loaded_at,
-            LAG(run_date, 1, '2025-01-28'::DATE) OVER (ORDER BY run_date) AS previous_date
-        FROM (
+    selected_runs RESULTSET DEFAULT (
+        WITH schedule AS (
             SELECT column1::DATE AS run_date, column2::TIMESTAMP_NTZ AS loaded_at
             FROM VALUES
                 ('2025-02-06', '2025-02-12 09:38:25.999982000'),
@@ -64,8 +30,19 @@ DECLARE
                 ('2025-06-19', '2025-07-03 08:27:40.115104000'),
                 ('2025-06-26', '2025-07-03 09:15:38.292950000'),
                 ('2025-07-03', '2025-07-07 10:53:30.915895000')
-        ) AS run_list
-        ORDER BY run_date;
+        ),
+        sequenced AS (
+            SELECT run_date, loaded_at,
+                   LAG(run_date, 1, '2025-01-28'::DATE) OVER (ORDER BY run_date) AS previous_date
+            FROM schedule
+        )
+        SELECT run_date, loaded_at, previous_date
+        FROM sequenced
+        -- Filter after LAG so a restart retains the original predecessor.
+        WHERE :p_start_date IS NULL OR run_date >= :p_start_date
+        ORDER BY run_date
+    );
+    runs CURSOR FOR selected_runs;
     run_date DATE;
     loaded_at TIMESTAMP_NTZ;
     previous_date DATE;
@@ -78,13 +55,22 @@ BEGIN
         CALL test_2(:run_date, :loaded_at, :previous_date);
         calls := calls + 1;
     END FOR;
-    -- No COMMIT needed
+    -- With AUTOCOMMIT = TRUE and no explicit transaction, standalone DML commits
+    -- per statement. A multi-statement test_2 can still leave partial work.
     RETURN 'test_2 called ' || calls || ' times';
 END;
 $$;
 
-
--- 3. Run it
-CALL run_test_2();
-
-SELECT * FROM test_2_calls ORDER BY call_no;
+-- Preserve the original no-argument entry point.
+CREATE OR REPLACE PROCEDURE run_test_2()
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+$$
+DECLARE
+    summary VARCHAR;
+BEGIN
+    CALL run_test_2(NULL::DATE) INTO :summary;
+    RETURN summary;
+END;
+$$;

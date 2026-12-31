@@ -1,49 +1,132 @@
-# test_2 in a loop
+# Run the 20 test_2 calls in a loop
 
-Yes, the 20 `CALL test_2(...)` statements can be one loop inside a procedure:
+Yes. Both procedures reproduce the original 20 calls in date order. The schedule
+stores each run date and load timestamp once. `LAG` supplies the preceding run
+date, starting with `2025-01-28`. The dates are irregular, so subtracting a fixed
+interval would give incorrect results.
 
-- `test_2_loop_postgres.sql`: PL/pgSQL, `FOR ... IN <query> LOOP` with `CALL test_2(...)` inside
-- `test_2_loop_snowflake.sql`: Snowflake Scripting, a cursor and `FOR ... IN <cursor> DO`
+## Use an existing test_2
 
-Both files have three parts: a stand-in `test_2` that only records what it
-gets, the loop procedure `run_test_2()`, and a call with a look at what
-`test_2` received. The stand-in lives in its own schema, `test_2_demo`, so a
-real `test_2` isn't replaced. Where the real one exists, skip the first part
-and create `run_test_2()` in the same schema.
+Choose the file for your database. Both files define two overloads of
+`run_test_2`. Installing the definitions does not execute the schedule.
 
-## Notes
+| Database | Install | Expected test_2 argument types |
+| --- | --- | --- |
+| PostgreSQL 11+ | [test_2_loop_postgres.sql](test_2_loop_postgres.sql) | date, timestamp without time zone, date |
+| Snowflake | [test_2_loop_snowflake.sql](test_2_loop_snowflake.sql) | DATE, TIMESTAMP_NTZ, DATE |
 
-- Every call's third argument is the first argument of the call before it.
-  So the list in the loop only has run dates and load timestamps, and `LAG`
-  gives the previous date, with 2025-01-28 before the first run.
-- The runs go in date order, like the original calls.
-- Separate calls each commit on their own: if one fails, the ones before it
-  stay done. In Postgres the loop does the same with a `COMMIT` after every
-  call, which is why `run_test_2()` can't be called inside `BEGIN ... COMMIT`.
-  In Snowflake, statements inside a procedure commit one by one anyway, with
-  AUTOCOMMIT on (the default).
-- The real `test_2`'s parameter types aren't in the task. The stand-in takes
-  a date, a timestamp and a date, which is what the values look like. If the
-  real one takes strings, pass strings: in Snowflake a timestamp turned into
-  text has 3 decimals by default, not 9.
+Select the schema containing your real `test_2` before installing and calling
+the wrapper. In PostgreSQL keep that trusted schema first in `search_path` or
+qualify the procedure calls explicitly. In Snowflake select a database, schema
+and warehouse. Review the signature before executing any calls.
 
-## Running
+Choose **one** invocation. For all 20 runs, use the original entry point.
 
-Postgres in Docker:
-
+```sql
+CALL run_test_2();
 ```
-docker run -d --rm --name test2-pg -e POSTGRES_PASSWORD=postgres postgres:18
-until docker exec test2-pg pg_isready -q -h 127.0.0.1; do sleep 1; done
-docker exec -i test2-pg psql -U postgres -v ON_ERROR_STOP=1 < test_2_loop_postgres.sql
+
+If the fifth call failed and you have verified that the first four completed,
+resume at the fifth run date, inclusive.
+
+```sql
+CALL run_test_2(DATE '2025-03-06');
+```
+
+This executes 16 calls. The first uses `2025-03-06`, `2025-03-13 15:35:21.729785000`
+and `2025-02-25`. The outer query filters **after** the window function has
+calculated each predecessor across the full schedule.
+
+A date between runs starts at the next scheduled date. A date after July 3
+executes zero calls. A typed null (`NULL::DATE`) selects the full schedule.
+The caller chooses where to resume. Check partial effects before retrying,
+because running a date again repeats its call.
+
+### Transaction boundaries
+
+- **PostgreSQL** runs a `COMMIT` after every successful call. Run the wrapper
+  as a top-level statement with client autocommit enabled. An enclosing
+  `BEGIN ... COMMIT` or a client wrapping the script in a single transaction
+  prevents this transaction control.
+- **Snowflake** assumes `AUTOCOMMIT = TRUE` and no enclosing explicit transaction.
+  Each standalone DML statement commits independently. If `test_2` performs
+  multiple writes, a later failure can leave earlier statements committed.
+  Check the session with `SHOW PARAMETERS LIKE 'AUTOCOMMIT' IN SESSION;`.
+
+### When PostgreSQL expects text
+
+If the target signature is `test_2(text, text, text)`, replace the typed
+`CALL` inside the loop with the following line.
+
+```sql
+CALL test_2(run.run_date::text, run.loaded_at::text, run.previous_date::text);
+```
+
+Casts use the session's date formatting and can omit trailing fractional zeros.
+If the procedure needs the original ISO strings with exactly nine fractional
+digits, use this version for the supplied schedule.
+
+```sql
+CALL test_2(
+    to_char(run.run_date, 'YYYY-MM-DD'),
+    to_char(run.loaded_at, 'YYYY-MM-DD HH24:MI:SS.US') || '000',
+    to_char(run.previous_date, 'YYYY-MM-DD')
+);
+```
+
+PostgreSQL stores microseconds. The last three digits are zero in all 20
+original timestamps. In Snowflake use `TO_VARCHAR(:loaded_at, 'YYYY-MM-DD HH24:MI:SS.FF9')`
+for nine-digit text if needed.
+
+### Why keep the schedule inline?
+
+The assignment specifies one fixed list. For recurring runs, move the two
+schedule columns to a control table with a unique run date. Store completion
+status separately and apply any restart or status filter after `LAG`.
+
+## Try the isolated demo
+
+Use a fresh session in a scratch database. The setup creates or replaces
+procedures in `test_2_demo` and records calls in a temporary table. Closing the
+session removes the log. The demo schema and procedure definitions remain.
+Use a separate session when switching back to real data.
+
+**PostgreSQL** — from the repository directory, run the following against a
+scratch database. The psql script includes the production definitions and the
+shared check with relative paths. Keep the files together.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -d scratch -f demo/postgres.sql
+```
+
+For a disposable PostgreSQL 18 instance, from this directory in fish:
+
+```fish
+docker run -d --rm --name test2-pg -e POSTGRES_PASSWORD=postgres -v "$PWD:/work:ro" postgres:18
+while not docker exec test2-pg pg_isready -q -h 127.0.0.1
+    sleep 1
+end
+docker exec test2-pg psql -X -U postgres -v ON_ERROR_STOP=1 -f /work/demo/postgres.sql
 docker stop test2-pg
 ```
 
-Snowflake: run the whole file with a warehouse and a database selected, or
-with `USE WAREHOUSE ...;` and `USE DATABASE ...;` added at the top.
+**Snowflake** — in one worksheet session with a scratch database and warehouse
+selected, run these files in order with autocommit enabled.
 
-## Results
+1. [demo/snowflake.sql](demo/snowflake.sql) creates the stand-in and selects the demo schema.
+2. [test_2_loop_snowflake.sql](test_2_loop_snowflake.sql) installs the wrappers there.
+3. [demo/check.sql](demo/check.sql) runs both examples.
 
-Both make the same 20 calls, in date order.
+The first query should return the 20 rows below. The second should return:
+
+| resumed_calls | first_run | first_predecessor | last_run |
+| ---: | --- | --- | --- |
+| 16 | 2025-03-06 | 2025-02-25 | 2025-07-03 |
+
+## Original full-run results
+
+The following output and screenshot are from the original full-run demo.
+They provide a reference for checking the revised scripts.
 
 Postgres:
 

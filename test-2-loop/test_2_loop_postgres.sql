@@ -1,39 +1,13 @@
--- The 20 separate CALL test_2(...) statements as one loop in a procedure
--- PostgreSQL 11 or newer
-
--- 1. Only for trying it out: a stand-in test_2 that writes down what it gets
-CREATE SCHEMA IF NOT EXISTS test_2_demo;
-SET search_path TO test_2_demo;
-
-DROP TABLE IF EXISTS test_2_calls;
-CREATE TABLE test_2_calls (
-    call_no       bigint GENERATED ALWAYS AS IDENTITY,
-    run_date      date,
-    loaded_at     timestamp,
-    previous_date date
-);
-
-CREATE OR REPLACE PROCEDURE test_2(run_date date, loaded_at timestamp, previous_date date)
-LANGUAGE sql
-AS $$
-    INSERT INTO test_2_calls (run_date, loaded_at, previous_date)
-    VALUES (run_date, loaded_at, previous_date);
-$$;
-
-
--- 2. The loop
-CREATE OR REPLACE PROCEDURE run_test_2()
+-- PostgreSQL 11+. Use the schema containing your real test_2.
+-- Definitions only. Invoke at the top level, outside an explicit transaction.
+CREATE OR REPLACE PROCEDURE run_test_2(p_start_date date)
 LANGUAGE plpgsql
 AS $$
 DECLARE
     run record;
 BEGIN
     FOR run IN
-        SELECT
-            run_date,
-            loaded_at,
-            lag(run_date, 1, date '2025-01-28') OVER (ORDER BY run_date) AS previous_date
-        FROM (
+        WITH schedule(run_date, loaded_at) AS (
             VALUES
                 (date '2025-02-06', timestamp '2025-02-12 09:38:25.999982000'),
                 ('2025-02-14', '2025-02-14 16:17:14.095384000'),
@@ -55,18 +29,31 @@ BEGIN
                 ('2025-06-19', '2025-07-03 08:27:40.115104000'),
                 ('2025-06-26', '2025-07-03 09:15:38.292950000'),
                 ('2025-07-03', '2025-07-07 10:53:30.915895000')
-        ) AS runs (run_date, loaded_at)
+        ),
+        sequenced AS (
+            SELECT run_date, loaded_at,
+                   lag(run_date, 1, date '2025-01-28') OVER (ORDER BY run_date) AS previous_date
+            FROM schedule
+        )
+        SELECT run_date, loaded_at, previous_date
+        FROM sequenced
+        -- Filter after LAG so a restart retains the original predecessor.
+        WHERE p_start_date IS NULL OR run_date >= p_start_date
         ORDER BY run_date
     LOOP
         CALL test_2(run.run_date, run.loaded_at, run.previous_date);
-        -- Commit after every run, as the separate CALLs did
+        -- For test_2(text, text, text), replace the CALL above with:
+        -- CALL test_2(run.run_date::text, run.loaded_at::text, run.previous_date::text);
         COMMIT;
     END LOOP;
 END;
 $$;
 
-
--- 3. Run it
-CALL run_test_2();
-
-SELECT * FROM test_2_calls ORDER BY call_no;
+-- Preserve the original signature, including installations with an existing wrapper.
+CREATE OR REPLACE PROCEDURE run_test_2()
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    CALL run_test_2(NULL::date);
+END;
+$$;
