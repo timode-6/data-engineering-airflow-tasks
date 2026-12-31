@@ -1,104 +1,156 @@
-# DB clone tool
+# Snowflake DB Clone Tool
 
-A Streamlit app in Snowflake that clones a database for development. The
-owner role gets the clone and everything in it, the read-only role can only
-read it.
+This Streamlit app clones a database for development. It previews the SQL,
+checks the target again on execution, transfers ownership of the database,
+schemas, ordinary tables and views, and grants a reader access to them.
 
-- `setup.sql`: the roles, what the app's role may do, and a small `DEV`
-  database to clone
-- `streamlit_app.py`: the app
-- `check.sql`: checks a clone made by the app
+## Update an existing deployment
 
-## Setup
+Replace the contents of `streamlit_app.py` in the workspace and redeploy
+under `CLONE_TOOL`. **Skip setup.sql** if the roles and demo already exist.
+The app is still a single file. It needs a Streamlit in Snowflake runtime
+that exposes [st.user.user_name](https://docs.snowflake.com/en/developer-guide/streamlit/app-development/personalization).
 
-1. Run `setup.sql` as ACCOUNTADMIN with **Run all**. Running it again is safe.
-2. In a workspace, **+ Add new » Streamlit app**. Replace the code in its
-   `streamlit_app.py` with this one and leave the other files as they are.
-3. In **Settings » Targets**, set the deploy target:
-   - owner role `CLONE_TOOL`: untick "Deployed app owner role matches the
-     preview execution role" and pick it, or have the preview run as
-     `CLONE_TOOL` too and keep the box ticked. If the role isn't listed,
-     reload the page: Snowsight reads your roles when it loads
-   - App location: `TOOLS.APPS`
-   - Compute pool `SYSTEM_COMPUTE_POOL_CPU`, query warehouse `COMPUTE_WH`
+Choose a **new** target such as `DEV_TIMOFEI_REVIEW` for the first run.
+Older clones lack the creator marker. The app refuses to drop them, even if
+the owner is `DEVELOPMENT`. Have an administrator review old clones separately.
 
-   Then **Save settings**.
-4. **Deploy**, and open the app.
+## First installation in an empty sandbox
 
-The line under the app's title shows which role it runs as: it should say
-`CLONE_TOOL`.
+1. Check that the demo role and database names are free. Run `setup.sql`
+   once as `ACCOUNTADMIN`. It grants the operator the demo roles and sets
+   their default warehouse to `COMPUTE_WH`. The DEV creation block stops
+   if DEV already exists. Earlier statements may already have committed.
+2. In Workspaces, add a Streamlit app and paste `streamlit_app.py`.
+3. Under **Settings → Targets**, set the deployed app owner to `CLONE_TOOL`,
+   location to `TOOLS.APPS`, compute pool to `SYSTEM_COMPUTE_POOL_CPU` and
+   query warehouse to `COMPUTE_WH`. If preview uses another role, uncheck
+   the option matching the deployed owner to the preview role.
+4. Save, deploy and open the deployed app. Verify the app role and viewer
+   in the caption. Share **View only** with trusted developers. Keep
+   editing rights and the `CLONE_TOOL` role restricted to administrators.
 
-To let developers use the tool without giving them `CLONE_TOOL`, share the
-app with `DEVELOPMENT` (**Share**, View only).
+## Run and recover
 
-## How it works
+Use source `DEV`, target `DEV_TIMOFEI_REVIEW`, owner `DEVELOPMENT` and
+reader `READ_ONLY_ROLE`. Review the SQL and click **Execute SQL**.
+**Refresh SQL** rebuilds the preview from live metadata.
 
-- The app runs its queries as its owner role, `CLONE_TOOL`, whoever opens it.
-- It shows the SQL only if:
-  - the names are plain Snowflake names
-  - the target isn't the source or a system database
-  - the source and both roles exist
-  - an existing target already belongs to the owner role
+- Targets must start with `DEV_` and contain a suffix. `DEV`, `TOOLS`,
+  `SNOWFLAKE` and `SNOWFLAKE_SAMPLE_DATA` are protected regardless of owner.
+  Source and target must differ. The app accepts plain unquoted identifiers.
+- Both roles must exist and differ. The app must inherit the owner.
+  System roles, `PUBLIC` and `CLONE_TOOL` cannot be chosen for either field.
+- A new target uses plain `CREATE DATABASE ... CLONE` without a drop.
+  The same statement records a database comment derived from the signed-in
+  viewer, target name and selected owner. No raw login goes into the SQL.
+- To recreate a clone, the comment must match and its current owner must
+  be the selected owner or `CLONE_TOOL`. Review the warning and check the
+  box. The app rechecks roles, database creation times and planned revokes
+  before executing. A changed plan requires another review.
+- If a step fails, inspect the completed SQL and refresh. A matching clone
+  still owned by `CLONE_TOOL` can be recreated with confirmation. This starts
+  over and discards the partial clone. A failure after the drop can leave
+  the target absent. DDL steps commit independently. Avoid concurrent DDL
+  on the same name because the checks and drop are separate statements.
 
-  So it recreates a developer's own clone, but never some other database.
-- Before it drops an existing database, you have to tick a checkbox.
-- **Execute** runs the statements one by one and stops at the first error.
-  When it finishes, it shows the grants on the new database.
+The comment protects against accidental replacement through the UI. A
+database owner can edit comments or issue DDL directly. Developers sharing
+`DEVELOPMENT` still share its privileges outside the app. Use separate owner
+roles for isolation. Only give the app access to approved development sources.
 
-## Why each GRANT
+## Grants and scope
 
-### setup.sql
+### Setup
 
-| Grant | Why |
-|---|---|
-| `GRANT ROLE DEVELOPMENT / READ_ONLY_ROLE / CLONE_TOOL TO ROLE SYSADMIN` | Custom roles go under SYSADMIN, so admins keep control of what these roles own. |
-| `GRANT ROLE ... TO USER` | So I can switch to each role and test. In a team, these go to the people who need them. |
-| `GRANT CREATE DATABASE ON ACCOUNT TO ROLE CLONE_TOOL` | A clone is a new database. |
-| `GRANT ROLE DEVELOPMENT TO ROLE CLONE_TOOL` | A clone gets only the objects the cloning role can read, and DEV belongs to DEVELOPMENT. Dropping an old clone takes ownership too, and old clones belong to DEVELOPMENT. The app offers only the roles `CLONE_TOOL` inherits as owners, so it can always recreate their clones. |
-| `GRANT MANAGE GRANTS ON ACCOUNT TO ROLE CLONE_TOOL` | Future grants on a database need it; owning the database isn't enough. It lets a role grant anything on any object, so it sits on a role only the app runs as. Developers get the app shared with them, not the role. |
-| `GRANT USAGE ON WAREHOUSE COMPUTE_WH TO ROLE CLONE_TOOL` | The app's queries run on it, as `CLONE_TOOL`. |
-| `GRANT USAGE ON WAREHOUSE COMPUTE_WH TO ROLE DEVELOPMENT / READ_ONLY_ROLE` | To query the clones. |
-| `GRANT USAGE ON DATABASE TOOLS`, `USAGE ON SCHEMA TOOLS.APPS`, `CREATE STREAMLIT ON SCHEMA TOOLS.APPS` to `CLONE_TOOL` | To deploy the app there as `CLONE_TOOL`. |
-| `GRANT USAGE ON COMPUTE POOL SYSTEM_COMPUTE_POOL_CPU TO ROLE CLONE_TOOL` | Apps made in Workspaces run on a compute pool, and the deployed one runs as `CLONE_TOOL`. |
-| `GRANT OWNERSHIP ON DATABASE DEV` and on all its schemas, tables and views `TO ROLE DEVELOPMENT COPY CURRENT GRANTS` | DEV belongs to DEVELOPMENT, like a real dev database. Handing over an object that has grants on it fails unless the statement says what to do with them; COPY keeps them. |
+| Grant | Reason |
+| --- | --- |
+| Demo roles to `SYSADMIN` | Keeps custom roles under administrative control. |
+| Demo roles to the setup operator | Lets the operator deploy and switch roles for the sandbox checks. |
+| `CREATE DATABASE` to `CLONE_TOOL` | Creates the clone. |
+| `DEVELOPMENT` to `CLONE_TOOL` | Inherits access to DEV and ownership rights for recreating eligible clones. |
+| `MANAGE GRANTS` to `CLONE_TOOL` | Required for database-level future grants and their removal. This is account-wide and highly privileged. Developers only need to view the app. |
+| `USAGE` on `COMPUTE_WH` for all three roles | Runs the app queries and lets the owner and reader query the result. |
+| `USAGE` on `TOOLS` and `TOOLS.APPS`, `CREATE STREAMLIT` on the schema | Allows deployment at that location. |
+| `USAGE` on the compute pool | Runs the container app. |
+| `OWNERSHIP ... COPY CURRENT GRANTS` on DEV and its schemas, tables and views | Gives DEVELOPMENT the sample source and preserves existing grants during setup. |
 
-### The app's SQL
+### Clone
 
-| Statement | Why |
-|---|---|
-| `DROP DATABASE IF EXISTS`, then `CREATE DATABASE ... CLONE` | A fresh copy every time, with the drop as its own statement, so it's in plain sight when you check the names. A clone dropped by mistake comes back with `UNDROP DATABASE` within the Time Travel retention period, once the new one is renamed. |
-| `GRANT OWNERSHIP ON DATABASE ... TO ROLE <owner>` | A new database belongs to the role that created it, here `CLONE_TOOL`. The developer should own their clone. |
-| `GRANT OWNERSHIP ON ALL SCHEMAS / TABLES / VIEWS ...` | Cloned objects keep their owners from the source. For DEV that's already DEVELOPMENT, but if the source belongs to another role, the developer couldn't change their own clone without this. |
-| `... REVOKE CURRENT GRANTS` | Access the objects had in the source (SELECT for some reporting role, say) isn't handed over with them, so only the two roles get into the clone. |
-| `GRANT USAGE ON DATABASE ...`, `USAGE ON ALL SCHEMAS ...` to the read-only role | Without USAGE on the database and the schema, nothing inside can be reached. USAGE alone shows no data. |
-| `GRANT SELECT ON ALL TABLES / ALL VIEWS ...` | Reading and nothing else: no INSERT, UPDATE, DELETE, CREATE or ownership. |
-| `GRANT USAGE ON FUTURE SCHEMAS`, `SELECT ON FUTURE TABLES / FUTURE VIEWS IN DATABASE ...` | What the developer creates later is readable too, without running the tool again. They're set on the database, so new schemas are covered. If a schema has future grants of its own, those win in that schema. |
+[Snowflake copies future grants when cloning a database](https://docs.snowflake.com/en/user-guide/security-access-control-configure#object-cloning-and-future-grants).
+A schema rule can also override the database rule for the same object type.
 
-## Checks
+1. The preview examines database and schema future grants. It generates
+   `REVOKE ... ON FUTURE` statements only against the **target**. Unsupported
+   rules stop the preview before any drop.
+2. After creation, the app checks the copied rules against the preview,
+   revokes them for all affected account roles and checks for leftovers.
+   A mismatch or error stops execution before the reader is granted access.
+3. `GRANT OWNERSHIP ... REVOKE CURRENT GRANTS` transfers existing schemas,
+   tables, views and the database while clearing their existing outbound
+   grants. Future grants require the separate cleanup above.
+4. The reader gets `USAGE` on schemas and `SELECT` on tables and views, both
+   existing and future. Database `USAGE` is granted last. Users may still
+   have other rights from their role hierarchy or secondary roles.
 
-`check.sql` takes a clone made by the app (`DEV_TIMOFEI`). DEVELOPMENT adds a
-schema and a table to it, then READ_ONLY_ROLE tries to read and to change
-things. Every attempt is caught, and the last result is one table of what
-was allowed and what was refused: reads of the clone go through, and the
-writes, the grant and reading DEV itself are refused.
+**Scope.** This demo targets small databases with plain uppercase schema
+names, ordinary tables and views. It handles future grants to plain account
+roles on schemas, tables and views. Other future grant types, database-role
+grantees and potentially truncated listings stop the run. Procedures,
+functions, stages, sequences, dynamic tables and other object types can
+retain separate ownership and grants. Review those separately before using
+a more complex source. Future objects generally belong to their creator.
 
-Each role is checked with secondary roles off (`USE SECONDARY ROLES NONE`).
-Snowsight turns on all of a user's roles as secondary ones by default, and
-then a session that uses READ_ONLY_ROLE also has the privileges of the
-user's other roles, DEVELOPMENT's ownership of the clone included. Only
-CREATE goes by the primary role alone. The app isn't affected by this: it
-runs as `CLONE_TOOL` only.
+## Verification
 
-## Results
+Run the offline regression tests in this directory with Python 3.
 
-The app after cloning DEV into `DEV_TIMOFEI`:
+```sh
+python -m unittest -v test_clone_tool
+```
 
-![Clone made](img/app_execute.png)
+These tests simulate Snowflake metadata and record SQL. For a live check,
+run `check.sql` once on a **fresh disposable** `DEV_TIMOFEI_REVIEW` clone
+of the demo. Replace that name throughout if you picked another target.
+The script creates test objects and runs 14 checks with secondary roles
+disabled. Expect reads of the clone to succeed, writes and re-grants to
+fail, and DEV to be inaccessible to the demo reader. Check error details,
+especially if a role already had other rights. Restore your prior role
+and secondary-role setting afterwards.
 
-The next time, with `DEV_TIMOFEI` already there:
+For a separate future-grant test, use an unused sandbox source name.
+Run this block as the sandbox administrator. It stops if the name exists.
 
-![Clone exists](img/app_recreate.png)
+```sql
+EXECUTE IMMEDIATE $$
+BEGIN
+    CREATE DATABASE CLONE_TEST_SOURCE CLONE DEV;
+    GRANT USAGE ON DATABASE CLONE_TEST_SOURCE TO ROLE DEVELOPMENT;
+    GRANT INSERT ON FUTURE TABLES IN DATABASE CLONE_TEST_SOURCE TO ROLE READ_ONLY_ROLE;
+    GRANT INSERT ON FUTURE TABLES IN SCHEMA CLONE_TEST_SOURCE.SALES TO ROLE READ_ONLY_ROLE;
+END;
+$$;
+```
 
-`check.sql` on the clone:
+Clone `CLONE_TEST_SOURCE` to a new name through the app. Expect two INSERT
+revokes targeting the new database. Run `check.sql` with that target.
+Checks 13 and 14 must refuse inserts in both a new and a cloned schema.
+Compare `SHOW FUTURE GRANTS IN DATABASE` and `SHOW FUTURE GRANTS IN SCHEMA`
+on both sides. The source should retain the two INSERT rules. Remove the
+disposable test objects only after verifying their names and ownership.
 
-![Check result](img/check_result.png)
+Also try the original regression in the UI. Set the target to `DEV` and
+the source to an existing clone. No SQL or execution button should appear.
+Repeat with reader `PUBLIC` and a valid target, then try another viewer's
+clone. Each request should be refused.
+
+## Original screenshots
+
+These images document the original demo. They predate the creator check
+and the additional future-grant tests.
+
+![Original successful clone](img/app_execute.png)
+
+![Original recreate warning](img/app_recreate.png)
+
+![Original check results](img/check_result.png)
